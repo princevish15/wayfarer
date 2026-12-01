@@ -370,7 +370,8 @@ async def regenerate_day(req: RegenerateDayRequest, user: dict = Depends(current
         f"and each activity matches the activity shape in:\n{SCHEMA_HINT}"
     )
     result = await call_groq(prompt)
-    new_day = result.get("day") or result
+    # the model may wrap the day as {"day": {...}} or return it flat, where "day" is just the number
+    new_day = result["day"] if isinstance(result.get("day"), dict) else result
     if "activities" not in new_day:
         raise HTTPException(502, "AI returned an invalid day, please try again")
     new_day["day"] = req.day_number
