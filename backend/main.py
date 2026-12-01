@@ -269,11 +269,16 @@ def normalise(itinerary: dict, p: TripPreferences) -> dict:
         raise HTTPException(502, "AI returned an empty itinerary, please try again")
     total = 0.0
     for i, day in enumerate(days, start=1):
+        acts = (day.get("activities") or []) if isinstance(day, dict) else None
+        if not isinstance(acts, list) or not all(isinstance(a, dict) for a in acts):
+            raise HTTPException(502, "AI returned an invalid itinerary, please try again")
         day["day"] = i
         day.setdefault("theme", f"Day {i}")
-        acts = day.get("activities") or []
         for a in acts:
-            a["estimated_cost"] = float(a.get("estimated_cost") or 0)
+            try:
+                a["estimated_cost"] = float(a.get("estimated_cost") or 0)
+            except (TypeError, ValueError):  # e.g. "free"
+                a["estimated_cost"] = 0.0
         day["activities"] = acts
         day["estimated_cost"] = round(sum(a["estimated_cost"] for a in acts), 2)
         total += day["estimated_cost"]
@@ -367,12 +372,16 @@ async def regenerate_day(req: RegenerateDayRequest, user: dict = Depends(current
         f"Target date: {target.get('date')}\n\n"
         f"Return JSON of the form {{\"day\": <one day object>}} where the day object follows this shape:\n"
         f"{{\"day\": {req.day_number}, \"date\": \"...\", \"theme\": \"...\", \"estimated_cost\": 0, \"activities\": [...]}} "
-        f"and each activity matches the activity shape in:\n{SCHEMA_HINT}"
+        f"and each activity is a JSON object (never a plain string) matching the activity shape in:\n{SCHEMA_HINT}"
     )
-    result = await call_groq(prompt)
-    # the model may wrap the day as {"day": {...}} or return it flat, where "day" is just the number
-    new_day = result["day"] if isinstance(result.get("day"), dict) else result
-    if "activities" not in new_day:
+    for _ in range(3):
+        result = await call_groq(prompt)
+        # the model may wrap the day as {"day": {...}} or return it flat, where "day" is just the number
+        new_day = result["day"] if isinstance(result.get("day"), dict) else result
+        acts = new_day.get("activities")
+        if isinstance(acts, list) and acts and all(isinstance(a, dict) for a in acts):
+            break
+    else:
         raise HTTPException(502, "AI returned an invalid day, please try again")
     new_day["day"] = req.day_number
     new_day.setdefault("date", target.get("date"))
